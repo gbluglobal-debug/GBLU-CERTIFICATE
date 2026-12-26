@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GBLU CAMS</title>
+<style>
+:root{--n:#081830;--g:#b08930}*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f3f4f6;color:#222}
+header{background:var(--n);color:#fff;padding:14px 20px;border-bottom:4px solid var(--g);font:700 20px Palatino,serif}
+main{max-width:1000px;margin:auto;padding:20px}section{margin-bottom:28px}h2{font-family:Palatino,serif;color:var(--n)}
+input,textarea,select,button{font:inherit;padding:9px;border:1px solid #bbb;border-radius:4px;max-width:100%}
+form{display:grid;gap:8px}button{background:var(--n);color:#fff;cursor:pointer;border-color:var(--g)}
+.t{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}
+[hidden]{display:none!important}
+</style>
+<header>GBLU Certificate &amp; Achievement Management</header>
+<main>
+<section id="verify"><h2>Verify a GBLU certificate</h2><form id="vf"><input id="vc" required placeholder="GBLU-BIDC-2026-001"><button>Verify certificate</button></form><div id="vr"></div></section>
+<section id="login"><h2>Administrator sign in</h2><form id="lf"><input id="em" type="email" required placeholder="Email"><input id="pw" type="password" placeholder="Password"><button>Sign in</button><button type="button" id="reset">Email me a password reset</button></form></section>
+<div id="admin" hidden>
+<button id="out">Sign out</button> <span id="stats"></span>
+<section><h2>Issue certificates</h2><form id="cf">
+<select id="prog" required></select>
+<textarea id="names" rows="4" required placeholder="One full name or member ID per line"></textarea>
+<input id="title" required value="Certificate of Achievement">
+<input id="ach" required placeholder="Achievement, e.g. Winning Member – Team B">
+<textarea id="desc" rows="3" required placeholder="Recognition wording (shown above the program name)"></textarea>
+<label>Issue date (optional) <input id="date" type="date"></label>
+<label><input type="checkbox" required> I authorize the founder’s signature on these certificates</label>
+<button>Issue certificates</button></form></section>
+<section><h2>Add a program</h2><form id="pf"><input id="pn" required placeholder="Program name"><input id="pc" required placeholder="Code, e.g. BIDC"><input id="py" type="number" required placeholder="Year"><button>Add program</button></form></section>
+<section><h2>Official assets (owner only)</h2><form id="af"><select id="an"><option value="logo">Logo</option><option value="signature">Signature</option><option value="seal">Seal</option></select><input id="afile" type="file" accept="image/*" required><button>Upload asset</button></form></section>
+<section><h2>Records</h2><input id="q" placeholder="Search name, member ID, code, program or achievement"> <button id="csv">Export CSV</button><div class="t"><table id="tb"></table></div></section>
+</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="config.js"></script><script src="app.js"></script></html>
