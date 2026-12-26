@@ -11,7 +11,7 @@ form{display:grid;gap:8px}button{background:var(--n);color:#fff;cursor:pointer;b
 <header>GBLU Certificate &amp; Achievement Management</header>
 <main>
 <section id="verify"><h2>Verify a GBLU certificate</h2><form id="vf"><input id="vc" required placeholder="GBLU-BIDC-2026-001"><button>Verify certificate</button></form><div id="vr"></div></section>
-<section id="login"><h2>Administrator sign in</h2><form id="lf"><input id="em" type="email" required placeholder="Email"><input id="pw" type="password" placeholder="Password"><button>Sign in</button><button type="button" id="reset">Email me a password reset</button></form></section>
+<section id="login"><h2>Administrator sign in</h2><form id="lf"><input id="em" type="email" value="gblu.global@gmail.com" autocomplete="username" required placeholder="Email"><input id="pw" type="password" placeholder="Password"><button>Sign in</button><button type="button" id="reset">Email me a password reset</button></form></section>
 <div id="admin" hidden>
 <button id="out">Sign out</button> <span id="stats"></span>
 <section><h2>Issue certificates</h2><form id="cf">
@@ -29,4 +29,98 @@ form{display:grid;gap:8px}button{background:var(--n);color:#fff;cursor:pointer;b
 </div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="config.js"></script><script src="app.js"></script></html>
+<script>
+// Project Settings > API. The anon key is public by design; never put the service_role key here.
+const CONFIG={url:"https://YOUR-PROJECT.supabase.co",anonKey:"YOUR-ANON-KEY"};
+</script>
+<script>
+const db=supabase.createClient(CONFIG.url,CONFIG.anonKey),$=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const ok=r=>{if(r.error){alert(r.error.message);throw r.error}return r.data};
+let rows=[];
+const on=(id,fn,ev='submit')=>$(id).addEventListener(ev,async e=>{e.preventDefault();const b=e.submitter;if(b)b.disabled=true;try{await fn(e)}finally{if(b)b.disabled=false}});
+
+async function verify(code){
+  const r=ok(await db.rpc('verify_certificate',{p_code:code}))[0];
+  const head=!r?'INVALID CERTIFICATE':{valid:'VALID CERTIFICATE',revoked:'REVOKED CERTIFICATE',pending:'PENDING – NOT YET VALID',reissued:'REISSUED – NO LONGER CURRENT'}[r.status];
+  $('vr').innerHTML=`<h3>${head}</h3>`+(r?[r.code,r.recipient,r.title,r.achievement,r.program,r.issue_date||'Issue date not recorded','Global Business & Leadership Union'].map(v=>`<div>${esc(v)}</div>`).join(''):'');
+}
+on('vf',()=>verify($('vc').value));
+const q=new URLSearchParams(location.search).get('verify');
+if(q){$('vc').value=q;$('login').hidden=true;verify(q)}
+
+async function load(){
+  const s=(await db.auth.getSession()).data.session;
+  $('admin').hidden=!s;$('login').hidden=!!s||!!q;if(!s)return;
+  const ps=ok(await db.from('programs').select().order('year'));
+  $('prog').innerHTML=ps.map(p=>`<option value="${p.id}">${esc(p.name)} (${p.year})</option>`).join('');
+  rows=ok(await db.from('certificates').select('*,members(full_name,member_no),programs(name)').order('created_at'));
+  const m=await db.from('members').select('id',{count:'exact',head:true});
+  $('stats').textContent=`${m.count} members, ${rows.length} certificates, ${ps.length} programs`;
+  draw();
+}
+function draw(){
+  const t=$('q').value.toLowerCase();
+  $('tb').innerHTML='<tr><th>Code<th>Recipient<th>Achievement<th>Status<th>Actions</tr>'+rows.map((c,i)=>[c.code,c.members.full_name,c.members.member_no,c.programs.name,c.achievement].join(' ').toLowerCase().includes(t)?`<tr><td>${esc(c.code)}<td>${esc(c.members.full_name)}<br><small>${esc(c.members.member_no)}</small><td>${esc(c.achievement)}<td>${esc(c.status)}<td><button data-i="${i}" data-a="png">PNG</button> <button data-i="${i}" data-a="pdf">PDF</button> <button data-i="${i}" data-a="revoke">Revoke</button>`:'').join('');
+}
+$('q').oninput=draw;
+on('lf',async()=>{ok(await db.auth.signInWithPassword({email:$('em').value,password:$('pw').value}));await load()});
+on('reset',async()=>{ok(await db.auth.resetPasswordForEmail($('em').value,{redirectTo:location.origin+location.pathname}));alert('Check your email.')},'click');
+db.auth.onAuthStateChange(async ev=>{if(ev==='PASSWORD_RECOVERY'){const p=prompt('New password');if(p)ok(await db.auth.updateUser({password:p}))}});
+on('out',async()=>{await db.auth.signOut();location.reload()},'click');
+on('pf',async()=>{ok(await db.from('programs').insert({name:$('pn').value,code:$('pc').value.toUpperCase(),year:+$('py').value}));$('pf').reset();await load()});
+on('cf',async()=>{
+  const names=$('names').value.split('\n').map(s=>s.trim()).filter(Boolean),done=[];
+  try{for(const n of names)done.push(ok(await db.rpc('issue_certificate',{p_program:$('prog').value,p_name:n,p_title:$('title').value,p_achievement:$('ach').value,p_description:$('desc').value,p_date:$('date').value||null})))}
+  finally{$('names').value=names.slice(done.length).join('\n');await load()}
+  alert('Issued: '+done.join(', '));
+});
+on('af',async()=>{ok(await db.storage.from('assets').upload($('an').value,$('afile').files[0],{upsert:true}));alert('Asset saved.')});
+
+async function asset(n){const i=new Image();i.src=URL.createObjectURL(ok(await db.storage.from('assets').download(n)));await i.decode();return i}
+async function render(c){
+  const [logo,sig,seal]=await Promise.all(['logo','signature','seal'].map(asset));
+  const cv=document.createElement('canvas'),W=cv.width=3508,H=cv.height=2480,x=cv.getContext('2d');
+  const N='#081830',G='#b08930',I='#282c38';
+  x.fillStyle='#fdfbf6';x.fillRect(0,0,W,H);
+  const box=(m,w,col)=>{x.strokeStyle=col;x.lineWidth=w;x.strokeRect(m,m,W-2*m,H-2*m)};
+  box(78,36,N);box(132,14,G);box(160,4,G);
+  const T=(s,y,size,col=I,style='',cx=W/2,max=2900)=>{x.font=`${style} ${size}px "Palatino Linotype","TeX Gyre Pagella",Palatino,serif`;x.fillStyle=col;x.textAlign='center';x.fillText(s,cx,y,max)};
+  const line=(a,b,y,col)=>{x.fillStyle=col;x.fillRect(a,y,b-a,5)};
+  x.drawImage(logo,W/2-260,200,520,520);x.strokeStyle=G;x.lineWidth=8;x.strokeRect(W/2-264,196,528,528);
+  T('GLOBAL BUSINESS & LEADERSHIP UNION',825,70,N,'bold');
+  T(c.title.toUpperCase(),985,132,G,'bold');
+  T('This certificate is proudly presented to',1085,58,I,'italic');
+  T(c.members.full_name,1260,170,N,'bold');line(1104,2404,1303,G);
+  const words=c.description.split(/\s+/),ls=[''];
+  x.font='49px Palatino,serif';
+  for(const w of words){const t=(ls.at(-1)+' '+w).trim();x.measureText(t).width>2100?ls.push(w):ls[ls.length-1]=t}
+  ls.slice(0,2).forEach((s,i)=>T(s,1390+i*68,49));
+  T(c.programs.name.toUpperCase(),1555,66,N,'bold');T(c.achievement,1635,52,G,'bold');
+  T('Your contribution, creativity, and commitment to teamwork and entrepreneurship are highly appreciated.',1718,45);
+  T('Congratulations on this remarkable achievement!',1783,45);
+  T('Authorized by:',1845,44,I,'italic',900);
+  const k=Math.min(640/sig.width,300/sig.height);x.drawImage(sig,900-sig.width*k/2,1855,sig.width*k,sig.height*k);
+  line(470,1330,2142,N);T('Dagmawi Tadesse',2200,56,N,'bold',900);T('Founder & Chief Executive Officer',2248,37,I,'',900);T('Global Business & Leadership Union',2290,37,I,'',900);
+  x.drawImage(seal,2370,1790,500,500);
+  const qr=new Image();qr.src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABUYAAAVGAQAAAAB6OlzMAAAWfmNhQlgAABZ+anVtYgAAAB5qdW1kYzJwYQARABCAAACqADibcQNjMnBhAAAAFlhqdW1iAAAAR2p1bWRjMm1hABEAEIAAAKoAOJtxA3VybjpjMnBhOjg5OGNmYjY4LWE3NDctNDI4MC05MGM3LTAxNWQwMzhhNGI5NQAAAAOTanVtYgAAAClqdW1kYzJhcwARABCAAACqADibcQNjMnBhLmFzc2VydGlvbnMAAAAAuGp1bWIAAABEanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5pbmdyZWRpZW50LnYzAAAAABhjMnNoVV74dHT5p11dmik/6JelNAAAAGxjYm9yo2lkYzpmb3JtYXRpaW1hZ2UvcG5namluc3RhbmNlSUR4LHhtcDppaWQ6NTk3YTQ4M2UtOTMzYy00OTU2LTk4ZjMtZjA4N2YwODUzMDUybHJlbGF0aW9uc2hpcGhwYXJlbnRPZgAAAeJqdW1iAAAAQWp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuYWN0aW9ucy52MgAAAAAYYzJzaB0OxORG+XxxCOJyWkNVu84AAAGZY2JvcqJnYWN0aW9uc4KiZmFjdGlvbmtjMnBhLm9wZW5lZGpwYXJhbWV0ZXJzoWtpbmdyZWRpZW50c4GiY3VybHgtc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5pbmdyZWRpZW50LnYzZGhhc2hYIOduHO4LZ4FqpZ4g7aM+fxi0dfdK8f3vn2zqRnm22RAupGZhY3Rpb254HWNvbS5hbnRocm9waWMuY2xhdWRlLnByb3ZpZGVkanBhcmFtZXRlcnOheB9jb20uYW50aHJvcGljLm9yaWdpbi1jb25maWRlbmNlZ3Vua25vd25rZGVzY3JpcHRpb254ZkNsYXVkZSBwcm92aWRlZCB0aGlzIGZpbGUgYXQgdGhlIHJlcXVlc3Qgb2YgYSB1c2VyIGFuZCBtYXkgaGF2ZSBjcmVhdGVkIG9yIG1vZGlmaWVkIHRoZSBmaWxlIGNvbnRlbnRzLm1zb2Z0d2FyZUFnZW50oWRuYW1lZkNsYXVkZXJhbGxBY3Rpb25zSW5jbHVkZWT1AAAAyGp1bWIAAABAanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5oYXNoLmRhdGEAAAAAGGMyc2jt6ngdaBFszl+0+mehCo2nAAAAgGNib3KlY2FsZ2ZzaGEyNTZjcGFkTQAAAAAAAAAAAAAAAABkaGFzaFggyMg1AWXMOT96yRRuy9jbef7hFzGD8hHDUF1BKfB+JCRkbmFtZW5qdW1iZiBtYW5pZmVzdGpleGNsdXNpb25zgaJlc3RhcnQYIWZsZW5ndGgZFooAAAI+anVtYgAAACdqdW1kYzJjbAARABCAAACqADibcQNjMnBhLmNsYWltLnYyAAAAAg9jYm9ypWNhbGdmc2hhMjU2aXNpZ25hdHVyZXhNc2VsZiNqdW1iZj0vYzJwYS91cm46YzJwYTo4OThjZmI2OC1hNzQ3LTQyODAtOTBjNy0wMTVkMDM4YTRiOTUvYzJwYS5zaWduYXR1cmVqaW5zdGFuY2VJRHgseG1wOmlpZDoyZmU5NTBlZi04NDUyLTQyMzQtODVjNS1jYmJiOWViY2M5ZmZyY3JlYXRlZF9hc3NlcnRpb25zg6JjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFgg524c7gtngWqlniDtoz5/GLR190rx/e+fbOpGebbZEC6iY3VybHgqc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5hY3Rpb25zLnYyZGhhc2hYILvA6ZvIAioIBlbeEtAthfj+ADQbyOxIp7pFC+1dmaBZomN1cmx4KXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaGFzaC5kYXRhZGhhc2hYIOno8LhwrphoUtUF4txj+rsg60/4q0d/Il1cqK91mPpsdGNsYWltX2dlbmVyYXRvcl9pbmZvo2RuYW1lb0FudGhyb3BpYyBGaWxlc2d2ZXJzaW9uZTEuMC4wa3NwZWNWZXJzaW9uZTIuNC4wAAAQOGp1bWIAAAAoanVtZGMyY3MAEQAQgAAAqgA4m3EDYzJwYS5zaWduYXR1cmUAAAAQCGNib3LShFkCEqIBJhghWQIKMIICBjCCAY2gAwIBAgIUQOWgCu7COdC+uIP6BkIFPWdVEwAwCgYIKoZIzj0EAwMwSTEXMBUGA1UEChMOQW50aHJvcGljLCBQQkMxLjAsBgNVBAMTJUFudGhyb3BpYyBDb250ZW50IENyZWRlbnRpYWxzIFJvb3QgQ0EwHhcNMjYwODA3MTg0MzU2WhcNMjgwODA2MTk0MzU2WjBEMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEpMCcGA1UEAxMgQW50aHJvcGljIENsYXVkZSBDb250ZW50IFNpZ25pbmcwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASYegpry1AYBRTVNL1CpTlbROnY3dey+UrsF9C3phYrATN3ZHf93Mo8RQN0KOUuOn19P4oWNFWe5n2/She9N7eTo1gwVjAOBgNVHQ8BAf8EBAMCB4AwFQYDVR0lBA4wDAYKKwYBBAGD6F4CATAMBgNVHRMBAf8EAjAAMB8GA1UdIwQYMBaAFM5R4gSBTmRbI/jjxM+aPpzB11zCMAoGCCqGSM49BAMDA2cAMGQCMDFzHRSeAXrSy1WOzkbhPZ6Km2wGTmZ/2gK18k8BQGXyqz88Rdrz6CTX9flAnYNVxgIwcF9c3fVhqmJKpi+UhasNUMko69cyX6STPfta3Q8EjyzDjzoyrol46FP6VFHhvUcJoWNwYWRZDZ4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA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';await qr.decode();x.drawImage(qr,1625,1805,300,300);
+  T('Connect. Lead. Build. Grow.',2160,54,G,'italic',1775);
+  T('Certificate ID: '+c.code,2260,37,I,'',1775);
+  if(c.issue_date)T('Issued: '+c.issue_date,2310,37,I,'',1775);
+  return cv;
+}
+$('tb').onclick=async e=>{
+  const {i,a}=e.target.dataset;if(!a)return;const c=rows[i];
+  if(a==='revoke'){if(!confirm('Revoke '+c.code+'?'))return;ok(await db.from('certificates').update({status:'revoked'}).eq('code',c.code));return load()}
+  if(c.status!=='valid')return alert('Only valid certificates can be downloaded.');
+  const cv=await render(c);
+  if(a==='png'){const l=document.createElement('a');l.href=cv.toDataURL('image/png');l.download=c.code+'.png';l.click()}
+  else{const p=new jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});p.addImage(cv.toDataURL('image/jpeg',.95),'JPEG',0,0,297,210);p.save(c.code+'.pdf')}
+};
+$('csv').onclick=()=>{
+  const f=v=>'"'+String(v??'').replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+  const t=[['code','member_id','recipient','title','achievement','program','issue_date','status'],...rows.map(c=>[c.code,c.members.member_no,c.members.full_name,c.title,c.achievement,c.programs.name,c.issue_date,c.status])].map(r=>r.map(f).join(',')).join('\n');
+  const l=document.createElement('a');l.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));l.download='gblu-certificates.csv';l.click();
+};
+load();
+</script></html>
