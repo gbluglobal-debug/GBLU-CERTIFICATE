@@ -12,7 +12,7 @@
 <label>Issue date (optional) <input id="date" type="date"></label>
 <textarea id="why" rows="3" required placeholder="Why is this certificate given? (kept in Detail, not printed)"></textarea>
 <button>Issue certificates</button></form>
-<h2>Records</h2><p><button id="backup">Download backup</button> <label>Restore backup <input id="restore" type="file" accept=".json"></label></p>
+<h2>Records</h2><p><input id="akey" type="password" placeholder="Admin key"> <button id="cloud">Load course certificates</button></p><p><button id="backup">Download backup</button> <label>Restore backup <input id="restore" type="file" accept=".json"></label></p>
 <input id="q" placeholder="Search name or code"><div class="t"><table id="tb"></table></div></div></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
@@ -73,6 +73,13 @@ if(a==='revoke'){const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textCon
 if(c.status!=='valid')return alert('This certificate is revoked.');
 const cv=await render(c);if(a==='png')return file(cv.toDataURL('image/png'),c.code+'.png');
 const p=new jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});p.addImage(cv.toDataURL('image/jpeg',.95),'JPEG',0,0,297,210);p.save(c.code+'.pdf')};
+$('cloud').onclick=async()=>{
+const key=$('akey').value.trim();if(!key)return alert('Type your admin key first.');
+try{const r=await fetch('https://gblu-course-bot.dagitad1998.workers.dev/certificates',{headers:{Authorization:'Bearer '+key}});
+const d=await r.json();if(!d.ok)return alert('Wrong admin key.');
+let n=0;for(const c of d.certificates){if(rows.some(x=>x.code===c.id))continue;
+rows.push({...mk(c.id,c.name,c.courseTitle,'Certificate of Completion','Course Graduate','For successfully completing all lessons and assessments of the',new Date(c.createdAt).toISOString().slice(0,10)),reason:'Completed the online course with '+c.score+'%. Email: '+c.email+', phone: '+c.phone});n++}
+save();draw();alert(n+' new certificate(s) saved.')}catch(x){alert('Could not load certificates. Check that the bot is deployed.')}};
 $('backup').onclick=()=>file(URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:'application/json'})),'gblu-backup.json');
 $('restore').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.every(c=>c.code&&c.members&&c.programs))throw 0;if(confirm('Replace current records with this backup?')){rows=d;save();draw()}}catch(x){alert('That is not a GBLU backup file.')}};
 </script></html>
